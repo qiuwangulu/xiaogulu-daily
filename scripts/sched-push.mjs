@@ -522,9 +522,10 @@ async function archiveNannyMonthCloud(fid, key, monthKey, hk, task) {
   const h = hk || hkDefault();
   const person = wagePerson(task, h);
   const monthList = Object.keys(person.vac).filter(d => d.slice(0, 7) === ym).sort();
-  const rest = Object.keys(person.vac).filter(d => d.slice(0, 7) !== ym);
   if (!monthList.length) return 0;
   const total = monthList.reduce((s, d) => s + (person.vac[d] === 0.5 ? 0.5 : 1), 0);
+  // v3.6.92 归档幂等：同一人同一月若已归档，不重复写备忘录（多设备/多次 cron 重复调用）。
+  const archiveKey = whoLabel + '休假 ' + ym + '：';
   // ① 写备忘录已办事项（与前端 loadMemoCloud 合并策略一致：云端先入、服务端后入）
   try {
     const rows = await sbGet(`family_config?family_id=eq.${fid}&config_key=eq._memo&select=encrypted_data,iv`);
@@ -532,23 +533,20 @@ async function archiveNannyMonthCloud(fid, key, monthKey, hk, task) {
     if (rows.length && rows[0].encrypted_data && rows[0].iv) {
       try { const p = JSON.parse(decrypt(key, rows[0].encrypted_data, rows[0].iv)); if (Array.isArray(p)) arr = p; } catch { /* ignore */ }
     }
+    if (arr.some(x => String((x && x.text) || '').indexOf(archiveKey) === 0)) {
+      console.log('[家政考勤] 当月休假已归档过，跳过重复归档', whoLabel, ym);
+      return monthList.length;
+    }
     const maxId = arr.reduce((m, x) => Math.max(m, (x && x.id) || 0), 0);
     arr.unshift({ id: maxId + 1, done: true, date: fmtDateLocal(new Date()),
-      text: whoLabel + '休假 ' + ym + '：' + monthList.join('、') + '（共 ' + hkNum(total) + ' 天）' });
+      text: archiveKey + monthList.join('、') + '（共 ' + hkNum(total) + ' 天）' });
     const enc = encrypt(key, JSON.stringify(arr));
     await sbUpsert('family_config', { family_id: fid, config_key: '_memo', encrypted_data: enc.data, iv: enc.iv, last_modified: Date.now() });
     console.log('[家政考勤] 已归档当月休假日到备忘录已办事项', whoLabel, ym, monthList.length, '天');
   } catch (e) { console.warn('[家政考勤] 备忘录归档失败', e && e.message); }
-  // ② 清空当月休假并写回云端（_housekeeper）
-  try {
-    const out = hk || hkDefault();
-    const newVac = {};
-    rest.forEach(d => { newVac[d] = out[wk].vac[d]; });
-    out[wk].vac = newVac;
-    const enc2 = encrypt(key, JSON.stringify(out));
-    await sbUpsert('family_config', { family_id: fid, config_key: HOUSEKEEPER_CLOUD_KEY, encrypted_data: enc2.data, iv: enc2.iv, last_modified: Date.now() });
-    console.log('[家政考勤] 已清空当月休假', whoLabel, ym, '剩余', rest.length, '天');
-  } catch (e) { console.warn('[家政考勤] 回写失败', e && e.message); }
+  // v3.6.92 用户需求「归档到备忘录保留，但家政考勤里的休假不清空」：
+  // 删除原「②清空当月休假并写回云端」——不再物理清空 housekeeper.vac，仅供归档备份。
+  // 推送后用户仍可在家政考勤核对/编辑当月休假；幂等由上面的 archiveKey 去重保证。
   return monthList.length;
 }
 

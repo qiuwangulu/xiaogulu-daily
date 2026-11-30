@@ -1579,7 +1579,7 @@ function saveEditRecord() {
 }
 
 /* ==================== 添加记录弹窗 ==================== */
-const APP_VERSION = 'v3.6.91';
+const APP_VERSION = 'v3.6.92';
 // v3.6.75: 两项——①用户反馈「知识库被篡改，之前写的非常详细的穿衣规则没有了，需要立即恢复」：
 //   诊断：云端 _ai_kb 被覆盖成只剩 20 条系统种子，用户手工粘贴的 12 条详细穿衣/户外/洗澡/室温推算规则全丢；
 //   扩散路径是 loadKBCloud() 云端无条件覆盖本地（KB = arr），残缺云端会把所有设备同步成残缺版。
@@ -4332,18 +4332,19 @@ function archiveNannyMonth(monthKey, who) {
   const hk = getHousekeeper();
   const person = hk[wk] || hk.nanny;
   const monthList = Object.keys(person.vac).filter(d => d.slice(0, 7) === ym).sort();
-  const rest = Object.keys(person.vac).filter(d => d.slice(0, 7) !== ym);
-  if (monthList.length) {
+  // v3.6.92 归档幂等：同一人同一月若已归档（推送成功后可能多设备/多次调度重复调用），不再重复写备忘录
+  const archiveKey = whoLabel + '休假 ' + ym + '：';
+  const items = getMemos();
+  const alreadyArchived = items.some(x => String((x && x.text) || '').indexOf(archiveKey) === 0);
+  if (monthList.length && !alreadyArchived) {
     const total = monthList.reduce((s, d) => s + (person.vac[d] === 0.5 ? 0.5 : 1), 0);
-    const items = getMemos();
     items.unshift({ id: _memoNextId(), done: true, date: getTodayDateStr(),
-      text: whoLabel + '休假 ' + ym + '：' + monthList.join('、') + '（共 ' + hkNum(total) + ' 天）' });
+      text: archiveKey + monthList.join('、') + '（共 ' + hkNum(total) + ' 天）' });
     saveMemos(items);
   }
-  const newVac = {};
-  rest.forEach(d => { newVac[d] = person.vac[d]; });
-  person.vac = newVac;
-  saveHousekeeper(hk);
+  // v3.6.92 用户需求「归档到备忘录保留，但家政考勤里的休假不清空」：
+  // 不再物理清空当月休假，仅做归档备份；这样推送后用户仍可在家政考勤核对/编辑当月休假。
+  // 幂等由上面的 archiveKey 去重保证，重复调用不会重复归档，也不会因清空而丢数据。
   // 月份切换只对育儿嫂视图生效（家政考勤月份选择是育儿嫂分区共用的），钟点工归档不动它
   if (wk === 'nanny') setNannyMonth(nextNannyMonth(ym));
   renderHousekeeper();
