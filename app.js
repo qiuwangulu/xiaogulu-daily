@@ -1579,7 +1579,7 @@ function saveEditRecord() {
 }
 
 /* ==================== 添加记录弹窗 ==================== */
-const APP_VERSION = 'v3.6.93';
+const APP_VERSION = 'v3.6.94';
 // v3.6.75: 两项——①用户反馈「知识库被篡改，之前写的非常详细的穿衣规则没有了，需要立即恢复」：
 //   诊断：云端 _ai_kb 被覆盖成只剩 20 条系统种子，用户手工粘贴的 12 条详细穿衣/户外/洗澡/室温推算规则全丢；
 //   扩散路径是 loadKBCloud() 云端无条件覆盖本地（KB = arr），残缺云端会把所有设备同步成残缺版。
@@ -4071,11 +4071,18 @@ function removeNannyVacation(date) {
   saveHousekeeper(hk);
 }
 // v3.6.1 当前年月（默认本月），格式 YYYY-MM
+// v3.6.94 跨月自动推进：旧实现一旦把月份存进 localStorage 就永久返回该值，只有工资归档才切月——
+//   若某月工资任务未触发/被关闭，下月打开仍停在旧月（用户反馈「12月了家政考勤还显示11月」）。
+//   现用业务今天 getTodayDateStr() 判定：存储月份 < 当前真实月份时自动 setNannyMonth 到当前月，
+//   实现「下月1号打开 app 自动切到本月视图」；只切视图、不动 housekeeper.vac 数据。
 function getNannyMonth() {
+  const real = getTodayDateStr().slice(0, 7);
   const v = localStorage.getItem(NANNY_MONTH_KEY);
-  if (v && /^\d{4}-\d{2}$/.test(v)) return v;
-  const n = new Date();
-  return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0');
+  if (v && /^\d{4}-\d{2}$/.test(v)) {
+    if (v < real) setNannyMonth(real);   // 跨月：存储月落后于当前真实月 → 推进到本月
+    return (v < real) ? real : v;
+  }
+  return real;
 }
 function setNannyMonth(ym) { localStorage.setItem(NANNY_MONTH_KEY, ym); }
 function nextNannyMonth(ym) {
@@ -4206,6 +4213,8 @@ function renderHousekeeper() {
 function renderHKPerson(id, person, ym) {
   const box = document.getElementById(hkPersonElId(id)); if (!box) return;
   const meta = HK_PERSONS.find(p => p.id === id) || { name: id, icon: '👩' };
+  // v3.6.94：当月已结算 → 休假增删锁定（开关/上下户日期仍可编辑，记录仍显示）
+  const settled = hkMonthSettled(ym, id);
   let h = '<div class="hk-sub-head"><span class="hk-sub-name">' + meta.icon + ' ' + meta.name + '</span>'
     + '<div class="toggle-switch ' + (person.on ? 'on' : '') + '" onclick="hkToggle(\'' + id + '\')" title="是否上户"></div></div>';
   if (person.on) {
@@ -4222,10 +4231,11 @@ function renderHKPerson(id, person, ym) {
     + hkMonthTotalDays(person, ym) + ' 天，休假 ' + hkNum(hkMonthVacDays(person, ym)) + ' 天）</div>';
   // v3.6.48 需求②：已下户时「添加」休假按钮也置灰（.hk-date-btn-end 同下户日期按钮），
   // 上户中保持 .fab-btn 原色不变（下户后仍可在日期弹窗内补选历史日期，仅入口置灰提示状态）
-  h += '<div class="nanny-vac-row"><button class="fab-btn' + (person.on ? '' : ' hk-date-btn-end') + '" type="button" onclick="openHKVacPicker(\'' + id + '\')"><span class="fab-icon fab-emoji">📅</span>添加</button></div>';
+  // v3.6.94：已结算月份「添加」按钮同样置灰并改为提示（休假增删锁定）
+  h += '<div class="nanny-vac-row"><button class="fab-btn' + ((person.on && !settled) ? '' : ' hk-date-btn-end') + '" type="button" onclick="' + (settled ? 'hkSettledTip()' : 'openHKVacPicker(\'' + id + '\')') + '"><span class="fab-icon fab-emoji">📅</span>' + (settled ? '已结算' : '添加') + '</button></div>';
   const monthVac = Object.keys(person.vac).filter(d => d.slice(0, 7) === ym).sort();
   h += '<div class="nanny-vac-list">' + (monthVac.length
-    ? monthVac.map(d => '<span class="nanny-vac-chip" onclick="hkRemoveVac(\'' + id + '\',\'' + d + '\')" title="点击删除">' + d + (person.vac[d] === 0.5 ? ' <b>半天</b>' : '') + ' <b>✕</b></span>').join('')
+    ? monthVac.map(d => '<span class="nanny-vac-chip' + (settled ? ' hk-chip-locked' : '') + '"' + (settled ? '' : ' onclick="hkRemoveVac(\'' + id + '\',\'' + d + '\')" title="点击删除"') + '>' + d + (person.vac[d] === 0.5 ? ' <b>半天</b>' : '') + (settled ? '' : ' <b>✕</b>') + '</span>').join('')
     : '<div class="memo-empty">' + ym + ' 尚未添加休假日期</div>') + '</div>';
   box.innerHTML = h;
 }
@@ -4272,6 +4282,7 @@ function hkSetEndDate(id, date) {
 }
 // 添加/修改当月休假（多选 + 可选半天）
 function openHKVacPicker(id) {
+  if (hkMonthSettled(getNannyMonth(), id)) { hkSettledTip(); return; } // v3.6.94 已结算月禁加休假
   _dpMode = 'nanny';            // 复用 nanny 多选模式（存量语义不变），人员由 _dpPerson 指定
   _dpPerson = id;
   _dpPicked = []; _dpHalf = new Set();
@@ -4311,6 +4322,7 @@ function updateDpMultiBar() {
 function dpClearPicked() { _dpPicked = []; _dpHalf = new Set(); _dpSelected = ''; renderHistoryDatePicker(); updateDpMultiBar(); }
 function hkRemoveVac(id, date) {
   const hk = getHousekeeper(); const p0 = hk[id]; if (!p0) return;
+  if (hkMonthSettled(getNannyMonth(), id)) { hkSettledTip(); return; } // v3.6.94 已结算月禁删休假
   delete p0.vac[date];
   saveHousekeeper(hk);
 }
@@ -4345,11 +4357,22 @@ function archiveNannyMonth(monthKey, who) {
   // v3.6.92 用户需求「归档到备忘录保留，但家政考勤里的休假不清空」：
   // 不再物理清空当月休假，仅做归档备份；这样推送后用户仍可在家政考勤核对/编辑当月休假。
   // 幂等由上面的 archiveKey 去重保证，重复调用不会重复归档，也不会因清空而丢数据。
-  // 月份切换只对育儿嫂视图生效（家政考勤月份选择是育儿嫂分区共用的），钟点工归档不动它
-  if (wk === 'nanny') setNannyMonth(nextNannyMonth(ym));
+  // v3.6.94：归档后不再立即切到下月——用户要求「结算后仍显示当月记录供核对」。
+  // 切月改由 getNannyMonth() 的跨月自动检测负责（下月1号打开 app 自然切到本月）。
+  // 结算锁定由 hkMonthSettled() 查本条归档标记实现，故归档标记是结算的唯一权威凭证。
   renderHousekeeper();
   return monthList.length;
 }
+// v3.6.94 判断某人某月是否已结算：工资结算成功后会把该人当月休假归档到备忘录，
+// 归档条目以 archiveKey 开头（与 archiveNannyMonth 一致），作为「该月已结算」的权威标记。
+// 已结算的月份：休假增删禁用（仍显示记录、开关/上下户日期照常可编辑）。
+function hkMonthSettled(ym, id) {
+  const whoLabel = (id === 'hourly') ? '🧹 钟点工' : '👩 育儿嫂';
+  const archiveKey = whoLabel + '休假 ' + ym + '：';
+  try { return getMemos().some(x => String((x && x.text) || '').indexOf(archiveKey) === 0); }
+  catch (e) { return false; }
+}
+function hkSettledTip() { showToast('当月工资已结算，休假记录不可修改'); }
 async function saveHousekeeperCloud() {
   if (!isSyncReady()) return;
   try {

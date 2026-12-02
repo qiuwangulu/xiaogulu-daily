@@ -1119,6 +1119,9 @@
   }
   .nanny-vac-chip b { font-weight: 700; opacity: .8; }
   .nanny-vac-chip:active { transform: scale(.96); }
+  /* v3.6.94 当月已结算：休假 chip 只读（仍显示记录，不可删除） */
+  .nanny-vac-chip.hk-chip-locked { cursor: default; opacity: .62; }
+  .nanny-vac-chip.hk-chip-locked:active { transform: none; }
   /* v3.6.3 备忘录三区块标题统一：chevron + 图标 + 文案 + 计数，左对齐 */
   /* v3.6.44 需求①：三个分区标题（待办事项/已办事项/育儿嫂休假）字号 14px→16px */
   .memo-todo-head, .memo-done-head, .nanny-vac-head {
@@ -3155,6 +3158,6 @@
 <script src="std-config.js?v=v3.5.130"></script>
 <script src="app-config.js?v=v3.5.130"></script>
 <script src="lame.min.js?v=v3.6.18"></script>
-<script src="app.js?v=v3.6.93"></script>
+<script src="app.js?v=v3.6.94"></script>
 </body>
 </html>
