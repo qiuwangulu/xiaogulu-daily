@@ -1579,7 +1579,7 @@ function saveEditRecord() {
 }
 
 /* ==================== 添加记录弹窗 ==================== */
-const APP_VERSION = 'v3.6.95';
+const APP_VERSION = 'v3.6.96';
 // v3.6.75: 两项——①用户反馈「知识库被篡改，之前写的非常详细的穿衣规则没有了，需要立即恢复」：
 //   诊断：云端 _ai_kb 被覆盖成只剩 20 条系统种子，用户手工粘贴的 12 条详细穿衣/户外/洗澡/室温推算规则全丢；
 //   扩散路径是 loadKBCloud() 云端无条件覆盖本地（KB = arr），残缺云端会把所有设备同步成残缺版。
@@ -7258,7 +7258,7 @@ function eeLoadLame() {
   if (_eeLamePromise) return _eeLamePromise;
   _eeLamePromise = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = 'lame.min.js?v=v3.6.95';
+    s.src = 'lame.min.js?v=v3.6.96';
     s.onload = () => {
       if (typeof lamejs !== 'undefined' && lamejs && lamejs.Mp3Encoder) resolve(true);
       else { _eeLamePromise = null; reject(new Error('格式转换组件未加载，请刷新页面后重试')); }
@@ -11331,7 +11331,24 @@ async function uploadAllLocalData() {
 }
 
 // ---------- PWA：动态注入 manifest ----------
+// v3.6.96 离线缓存：注册 Service Worker，加速二次打开 + 断网可用。
+// 安全约束：
+//   - 仅在 https / localhost 安全上下文注册；file://（本地测试）直接跳过，
+//     避免 Playwright 测试环境被 SW 缓存污染。
+//   - updateViaCache:'none' 保证浏览器每次检查 sw.js 更新，发版能生效。
+function setupOfflineCache() {
+  try {
+    if (!('serviceWorker' in navigator)) return;
+    const proto = (location && location.protocol) || '';
+    // file: 是本地测试环境，跳过；http(localhost)/https 允许注册
+    if (proto !== 'https:' && !(proto === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) return;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  } catch (_) {}
+}
+
 function setupPWA() {
+  // v3.6.96 离线缓存：注册 Service Worker（仅安全上下文；file:// 测试环境跳过）
+  setupOfflineCache();
   try {
     const iconUri = 'assets/pwa-icon-192.webp';
     const _dayBg = document.body.classList.contains('theme-day') ? '#f5f8fd' : '#0a0f1e'; // v3.5.21 manifest 颜色随实际主题（含手动切换）
